@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import sys
+import threading
 from argparse import ArgumentParser
 
 from .config import GatewayConfig
@@ -46,10 +47,6 @@ async def _run(config_path: str) -> None:
     logger.info("shack-gateway is ready; serving client requests on stdio")
 
     loop = asyncio.get_event_loop()
-    reader = asyncio.StreamReader()
-    protocol = asyncio.StreamReaderProtocol(reader)
-    await loop.connect_read_pipe(lambda: protocol, sys.stdin)
-
     tasks: set[asyncio.Task] = set()
 
     async def handle_line(line: str) -> None:
@@ -71,24 +68,36 @@ async def _run(config_path: str) -> None:
         if response is not None:
             await _write_message(response)
 
-    try:
-        while True:
-            try:
-                raw = await reader.readline()
-            except Exception:
-                break
-            if not raw:
-                break
-            line = raw.decode(errors="replace")
-            # Each request runs as an independent task so slow downstream calls
-            # never block unrelated requests.
-            task = asyncio.create_task(handle_line(line))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-    finally:
-        # Drain in-flight tasks before shutdown.
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+    # asyncio's connect_read_pipe does not work for a regular-file stdin and
+    # races on a pipe. Read stdin on a dedicated daemon thread with a blocking
+    # readline loop and hand each line back to the event loop via a queue; this
+    # is reliable for pipes, regular files, and terminals alike.
+    queue: asyncio.Queue[object] = asyncio.Queue()
+    _EOF = object()
+
+    def _stdin_reader() -> None:
+        try:
+            for raw in sys.stdin:
+                loop.call_soon_threadsafe(queue.put_nowait, raw)
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, _EOF)
+
+    reader_thread = threading.Thread(target=_stdin_reader, daemon=True)
+    reader_thread.start()
+
+    while True:
+        item = await queue.get()
+        if item is _EOF:
+            break
+        # Each request runs as an independent task so slow downstream calls
+        # never block unrelated requests.
+        task = asyncio.create_task(handle_line(item))  # type: ignore[arg-type]
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    # On stdin EOF, drain every in-flight handler so no response is dropped.
+    if tasks:
+        await asyncio.gather(*set(tasks), return_exceptions=True)
 
     logger.info("shack-gateway shut down cleanly")
 
