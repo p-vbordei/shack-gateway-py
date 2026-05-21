@@ -91,3 +91,78 @@ def test_tool_missing_name_returns_none():
     result = catalog.register("fs", {"description": "no name"})
     assert result is None
     assert catalog.tool_count() == 0
+
+
+def test_full_tool_list_includes_schema():
+    catalog = ToolCatalog()
+    catalog.register("srv", sample_tool("do_thing", "Does a thing"))
+    lst = catalog.full_tool_list()
+    assert len(lst) == 1
+    assert lst[0]["name"] == "srv__do_thing"
+    assert lst[0]["description"] == "Does a thing"
+    assert "inputSchema" in lst[0]
+
+
+def test_full_tool_list_sorted_alphabetically():
+    catalog = ToolCatalog()
+    catalog.register("z", sample_tool("alpha", "First"))
+    catalog.register("a", sample_tool("zebra", "Second"))
+    names = [t["name"] for t in catalog.full_tool_list()]
+    assert names == sorted(names), "full_tool_list should be sorted"
+
+
+def test_names_returns_sorted_list():
+    catalog = ToolCatalog()
+    catalog.register("b", sample_tool("tool", "T"))
+    catalog.register("a", sample_tool("tool", "T"))
+    assert catalog.names() == ["a__tool", "b__tool"]
+
+
+def test_long_description_clipped_with_ellipsis():
+    long_desc = "a" * 200
+    catalog = ToolCatalog()
+    catalog.register("s", {"name": "t", "description": long_desc})
+    summary = catalog.get("s__t").summary
+    assert summary.endswith("..."), f"expected '...', got: {summary}"
+    assert len(summary) <= 140
+
+
+def test_description_split_on_period():
+    # The summarizer cuts at the first sentence-ending period.
+    catalog = ToolCatalog()
+    catalog.register("s", {"name": "t", "description": "First sentence. More detail."})
+    assert catalog.get("s__t").summary == "First sentence"
+
+
+def test_description_newline_only_no_period():
+    # When there is no period the summarizer should split on newline.
+    catalog = ToolCatalog()
+    catalog.register("s", {"name": "t", "description": "First line\nSecond line here"})
+    assert catalog.get("s__t").summary == "First line"
+
+
+def test_search_case_insensitive_keyword():
+    catalog = ToolCatalog()
+    catalog.register("fs", sample_tool("read_file", "Read a FILE from disk"))
+    assert len(catalog.search("FILE", None)) == 1
+    assert len(catalog.search("file", None)) == 1
+
+
+def test_meta_tool_prefix_edge_cases():
+    assert is_meta_tool("shack_")
+    assert is_meta_tool("shack_anything")
+    # "shack" alone has no underscore suffix — not a meta tool.
+    assert not is_meta_tool("shack")
+    assert not is_meta_tool("")
+
+
+def test_tool_without_input_schema_gets_default():
+    catalog = ToolCatalog()
+    catalog.register("s", {"name": "t", "description": "desc"})
+    entry = catalog.get("s__t")
+    assert entry.input_schema == {"type": "object"}
+
+
+def test_server_summaries_empty_catalog():
+    catalog = ToolCatalog()
+    assert catalog.server_summaries() == []

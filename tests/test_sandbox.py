@@ -60,3 +60,35 @@ def test_non_dict_arguments_are_skipped():
     sandbox, _ = make_sandbox()
     sandbox.validate_tool_arguments("not a dict")
     sandbox.validate_tool_arguments(None)
+    sandbox.validate_tool_arguments(42)
+    sandbox.validate_tool_arguments(["a", "b"])
+
+
+def test_sandbox_rejects_nonexistent_root():
+    with pytest.raises(OSError, match="does not exist"):
+        WorkspaceSandbox("/nonexistent/definitely/not/here_shack_test")
+
+
+def test_path_equal_to_root_is_allowed():
+    sandbox, root = make_sandbox()
+    # Passing the root directory itself should not raise.
+    sandbox.validate_path(root)
+
+
+def test_deeply_nested_path_is_allowed():
+    sandbox, root = make_sandbox()
+    nested = os.path.join(root, "a", "b", "c", "file.txt")
+    sandbox.validate_path(nested)  # does not exist yet — should still pass
+
+
+def test_validate_tool_arguments_all_path_keys_checked():
+    sandbox, _ = make_sandbox()
+    for key in ("directory", "dir", "cwd", "source", "destination", "filePath", "notebookPath"):
+        with pytest.raises(ValueError, match="directory traversal blocked"):
+            sandbox.validate_tool_arguments({key: "../escape.txt"})
+
+
+def test_validate_tool_arguments_array_skips_non_strings():
+    sandbox, _ = make_sandbox()
+    # Non-string items in an array should not cause a TypeError.
+    sandbox.validate_tool_arguments({"paths": [1, None, True]})

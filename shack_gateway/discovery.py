@@ -1,4 +1,15 @@
-"""Tool catalog and progressive-discovery meta-tool definitions."""
+"""Tool catalog and progressive-discovery meta-tool definitions.
+
+The catalog is the authoritative index of every downstream tool the gateway
+knows about. Tools are keyed by their *namespaced* name (``server__tool``) to
+avoid collisions when two downstream servers expose identically-named tools.
+
+Progressive discovery works by exposing only the four ``shack_*`` meta-tools
+to the client by default. The client calls :data:`META_LIST_TOOLS` or
+:data:`META_DESCRIBE_TOOL` to explore the catalog without loading all schemas
+at once, then uses :data:`META_CALL_TOOL` to invoke a specific tool through
+the full security pipeline.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +25,7 @@ META_LIST_SERVERS = "shack_list_servers"
 
 
 def is_meta_tool(name: str) -> bool:
+    """Return True if ``name`` refers to a gateway meta-tool (``shack_*``)."""
     return name.startswith(META_PREFIX)
 
 
@@ -69,7 +81,13 @@ class ToolCatalog:
         self._entries: dict[str, CatalogEntry] = {}
 
     def register(self, server_name: str, tool: dict) -> Optional[str]:
-        """Register a tool from a downstream server. Returns namespaced name or None."""
+        """Register a downstream tool in the catalog.
+
+        :param server_name: The server that owns this tool.
+        :param tool: Raw tool object from the downstream ``tools/list`` response.
+        :returns: The namespaced name (``server__tool``) on success, or ``None``
+            if the tool object had no usable ``name`` field.
+        """
         original_name = tool.get("name")
         if not original_name:
             return None

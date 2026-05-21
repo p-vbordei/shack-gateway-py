@@ -1,4 +1,10 @@
-"""Gateway configuration loading and defaults."""
+"""Gateway configuration loading and defaults.
+
+This module defines the data classes that hold all gateway settings and the
+:meth:`GatewayConfig.load_from_file` classmethod that reads them from a JSON
+file. All fields except ``workspace_root`` are optional and fall back to safe
+defaults when omitted.
+"""
 
 from __future__ import annotations
 
@@ -30,12 +36,20 @@ DEFAULT_REDACT_FIELDS = [
 
 @dataclass
 class ServerConfig:
+    """Configuration for a single downstream MCP server process.
+
+    The gateway spawns ``command`` with ``args`` at startup, merging ``env``
+    on top of its own environment. The child process communicates with the
+    gateway over stdio using the MCP JSON-RPC protocol.
+    """
+
     command: str
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> "ServerConfig":
+        """Build a :class:`ServerConfig` from a raw config dictionary."""
         return cls(
             command=d["command"],
             args=d.get("args", []),
@@ -45,12 +59,21 @@ class ServerConfig:
 
 @dataclass
 class PermissionConfig:
+    """Declarative allow/deny rule set with a default fallback decision.
+
+    ``deny`` rules are evaluated before ``allow`` rules and always win.
+    When no rule matches, ``default_decision`` applies. ``"prompt"`` is
+    surfaced as an error because the gateway cannot prompt interactively —
+    add an explicit allow rule instead.
+    """
+
     default_decision: str = "allow"  # "allow" | "deny" | "prompt"
     allow: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "PermissionConfig":
+        """Build a :class:`PermissionConfig` from a raw config dictionary."""
         return cls(
             default_decision=d.get("default_decision", "allow"),
             allow=d.get("allow", []),
@@ -60,6 +83,13 @@ class PermissionConfig:
 
 @dataclass
 class GatewayConfig:
+    """Top-level gateway configuration.
+
+    Loaded from a JSON file via :meth:`load_from_file`. Every field except
+    ``workspace_root`` is optional; omitted fields revert to their documented
+    defaults.
+    """
+
     workspace_root: str
     expose_mode: str = "progressive"  # "progressive" | "full"
     pre_tool_hook: Optional[str] = None
@@ -71,6 +101,11 @@ class GatewayConfig:
 
     @classmethod
     def load_from_file(cls, path: str) -> "GatewayConfig":
+        """Read and parse a gateway configuration file.
+
+        :param path: Filesystem path to a JSON config file.
+        :raises RuntimeError: If the file cannot be read or contains invalid JSON.
+        """
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
